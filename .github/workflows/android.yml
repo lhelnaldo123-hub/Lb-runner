@@ -15,9 +15,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip any zip uploaded to the repo
+        run: |
+          find . -path ./.git -prune -o -name '*.zip' -type f -print | while read -r z; do
+            echo "Unzipping $z"
+            unzip -oq "$z" -d "$(dirname "$z")"
+          done
+
+      - name: Find the game folder
+        run: |
+          echo "Files in the repo:"
+          find . -path ./.git -prune -o -type f -print | head -60
+          P=$(find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | head -1)
+          if [ -z "$P" ]; then
+            echo "::error::package.json was not found anywhere in the repo. Upload it (same folder as index.html)."
+            exit 1
+          fi
+          DIR=$(dirname "$P")
+          for f in capacitor.config.json index.html game.js icon-512.png android-overlay/apply.py android-overlay/lbmusic.keystore android-overlay/java/MainActivity.java; do
+            if [ ! -f "$DIR/$f" ]; then
+              echo "::error::Missing file: $f (expected in $DIR). Upload it with the same folder structure."
+              exit 1
+            fi
+          done
+          echo "Game folder: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - uses: actions/setup-java@v4
         with:
@@ -25,35 +55,46 @@ jobs:
           java-version: 17
 
       - name: Install Capacitor
-        run: npm install
+        run: |
+          cd "$PROJECT_DIR"
+          npm install
 
       - name: Copy the web app into www/
         run: |
+          cd "$PROJECT_DIR"
           rm -rf www && mkdir www
           rsync -a \
             --exclude '.git' --exclude '.github' --exclude 'node_modules' --exclude 'android' \
             --exclude 'android-overlay' --exclude 'www' --exclude 'package.json' --exclude 'package-lock.json' \
-            --exclude 'capacitor.config.json' --exclude '*.md' ./ www/
+            --exclude 'capacitor.config.json' --exclude '*.md' --exclude '*.zip' ./ www/
 
       - name: Create the Android project
-        run: npx cap add android
+        run: |
+          cd "$PROJECT_DIR"
+          npx cap add android
 
       - name: Add the fullscreen activity, icon, version and signing
         run: |
+          cd "$PROJECT_DIR"
           pip install pillow
           RUN_NUMBER=${{ github.run_number }} python3 android-overlay/apply.py
 
       - name: Sync web files into the app
-        run: npx cap sync android
+        run: |
+          cd "$PROJECT_DIR"
+          npx cap sync android
 
       - name: Build the APK
-        working-directory: android
         run: |
+          cd "$PROJECT_DIR/android"
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Name the file
-        run: cp android/app/build/outputs/apk/release/app-release.apk LB-Runner.apk
+        run: |
+          cd "$PROJECT_DIR"
+          ls -R android/app/build/outputs/apk || true
+          cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/LB-Runner.apk"
 
       - uses: actions/upload-artifact@v4
         with:
