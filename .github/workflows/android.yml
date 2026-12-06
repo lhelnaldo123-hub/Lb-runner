@@ -1,9 +1,10 @@
-name: Build Android game
+name: Build Android from ZIP
 
-# Run it by hand: Actions tab -> "Build Android game" -> Run workflow.
-# When it finishes, the APK is on the Releases page (and attached to the run).
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
 
 permissions:
   contents: write
@@ -15,30 +16,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip any zip uploaded to the repo
+      - name: Unzip the game
         run: |
-          find . -path ./.git -prune -o -name '*.zip' -type f -print | while read -r z; do
-            echo "Unzipping $z"
-            unzip -oq "$z" -d "$(dirname "$z")"
-          done
-
-      - name: Find the game folder
-        run: |
-          echo "Files in the repo:"
-          find . -path ./.git -prune -o -type f -print | head -60
-          P=$(find . -name package.json -not -path '*/node_modules/*' -not -path './.git/*' | head -1)
+          ZIP=$(ls -1 *.zip 2>/dev/null | head -1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::No .zip found in the repo root. Upload LB-Runner-3D.zip there."
+            exit 1
+          fi
+          echo "Using $ZIP"
+          mkdir -p app
+          unzip -oq "$ZIP" -d app
+          P=$(find app -name package.json -not -path '*/node_modules/*' | head -1)
           if [ -z "$P" ]; then
-            echo "::error::package.json was not found anywhere in the repo. Upload it (same folder as index.html)."
+            echo "::error::package.json not found inside the zip."
             exit 1
           fi
           DIR=$(dirname "$P")
           for f in capacitor.config.json index.html game.js icon-512.png android-overlay/apply.py android-overlay/lbmusic.keystore android-overlay/java/MainActivity.java; do
             if [ ! -f "$DIR/$f" ]; then
-              echo "::error::Missing file: $f (expected in $DIR). Upload it with the same folder structure."
+              echo "::error::Missing file in zip: $f"
               exit 1
             fi
           done
-          echo "Game folder: $DIR"
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
@@ -66,14 +65,14 @@ jobs:
           rsync -a \
             --exclude '.git' --exclude '.github' --exclude 'node_modules' --exclude 'android' \
             --exclude 'android-overlay' --exclude 'www' --exclude 'package.json' --exclude 'package-lock.json' \
-            --exclude 'capacitor.config.json' --exclude '*.md' --exclude '*.zip' ./ www/
+            --exclude 'capacitor.config.json' --exclude '*.md' ./ www/
 
       - name: Create the Android project
         run: |
           cd "$PROJECT_DIR"
           npx cap add android
 
-      - name: Add the fullscreen activity, icon, version and signing
+      - name: Apply fullscreen, icon, version and signing
         run: |
           cd "$PROJECT_DIR"
           pip install pillow
@@ -92,9 +91,7 @@ jobs:
 
       - name: Name the file
         run: |
-          cd "$PROJECT_DIR"
-          ls -R android/app/build/outputs/apk || true
-          cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/LB-Runner.apk"
+          cp "$PROJECT_DIR/android/app/build/outputs/apk/release/app-release.apk" "$GITHUB_WORKSPACE/LB-Runner.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -107,5 +104,5 @@ jobs:
         run: |
           gh release create "v1.0.${{ github.run_number }}" LB-Runner.apk \
             --title "LB Runner 1.0.${{ github.run_number }}" \
-            --notes "Download LB-Runner.apk on your Android phone and open it. If Android asks, allow installing from this source. Installing a newer version over the old one keeps your coins and characters." \
+            --notes "Download LB-Runner.apk and open it on your Android phone." \
             --latest
